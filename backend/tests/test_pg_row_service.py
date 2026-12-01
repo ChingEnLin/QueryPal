@@ -74,7 +74,10 @@ def test_count_builds_matching_where():
 
 def test_insert_builds_columns_and_params_in_order():
     q, params = s.build_insert(
-        "public", "orders", {"status", "total"}, {"status": "paid", "total": 9.5}
+        "public",
+        "orders",
+        {"status": "text", "total": "numeric"},
+        {"status": "paid", "total": 9.5},
     )
     assert q == (
         'INSERT INTO "public"."orders" ("status", "total") '
@@ -87,7 +90,7 @@ def test_update_binds_set_then_pk():
     q, params = s.build_update(
         "public",
         "orders",
-        {"status", "total"},
+        {"status": "text", "total": "numeric"},
         ["id"],
         {"id": 7},
         {"status": "refunded"},
@@ -136,13 +139,18 @@ def test_write_without_primary_key_raises():
     with pytest.raises(s.NoPrimaryKey):
         s.build_delete("public", "logs", [], {"id": 1})
     with pytest.raises(s.NoPrimaryKey):
-        s.build_update("public", "logs", {"id"}, [], {"id": 1}, {"x": 1})
+        s.build_update("public", "logs", {"id": "integer"}, [], {"id": 1}, {"x": 1})
 
 
 def test_update_pk_mismatch_raises():
     with pytest.raises(s.RowError):
         s.build_update(
-            "public", "orders", {"status"}, ["id"], {"wrong": 1}, {"status": "x"}
+            "public",
+            "orders",
+            {"status": "text"},
+            ["id"],
+            {"wrong": 1},
+            {"status": "x"},
         )
 
 
@@ -157,7 +165,7 @@ def test_write_wraps_db_error_as_rowerror():
     conn = MagicMock()
     conn.cursor.return_value = cur
     with pytest.raises(s.RowError):
-        s.insert_row(conn, "public", "orders", {"status"}, {"status": "x"})
+        s.insert_row(conn, "public", "orders", {"status": "text"}, {"status": "x"})
 
 
 def test_browse_wraps_db_error_as_rowerror():
@@ -186,7 +194,13 @@ def test_update_row_captures_before_image_for_diff():
     conn = MagicMock()
     conn.cursor.return_value = cur
     result = s.update_row(
-        conn, "public", "orders", {"status"}, ["id"], {"id": 7}, {"status": "new"}
+        conn,
+        "public",
+        "orders",
+        {"status": "text"},
+        ["id"],
+        {"id": 7},
+        {"status": "new"},
     )
     assert result["before"] == {"id": 7, "status": "old"}
     assert result["rows"] == [[7, "new"]]
