@@ -89,7 +89,7 @@ def build_count(schema, table, allowed, filters):
 
 
 def _write_value(column, value, allowed):
-    column_type = allowed.get(column, "") if isinstance(allowed, dict) else ""
+    column_type = allowed.get(column, "")
     if value is not None and (
         column_type.lower() in {"json", "jsonb"} or isinstance(value, dict)
     ):
