@@ -48,7 +48,7 @@ const PgRowDrawer: React.FC<{
   const [form, setForm] = useState<Record<string, string>>(() =>
     Object.fromEntries(editable.map((c) => {
       const v = row?.[c.name];
-      return [c.name, v === null || v === undefined ? '' : String(v)];
+      return [c.name, v === null || v === undefined ? '' : isJson(c.type) ? JSON.stringify(v, null, 2) : String(v)];
     })));
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -56,11 +56,14 @@ const PgRowDrawer: React.FC<{
   const noPk = pk.length === 0;
 
   const coerce = (c: Column, raw: string): unknown => {
-    if (raw === '') return c.nullable ? null : '';
+    if (raw === '' && (c.nullable || !isJson(c.type) || isArray(c.type))) return c.nullable ? null : '';
     if (isBool(c.type)) return raw === 'true';
     if (isArray(c.type)) return parseArray(raw);
     if (isNumber(c.type)) { const n = Number(raw); return Number.isNaN(n) ? raw : n; }
-    if (isJson(c.type)) { try { return JSON.parse(raw); } catch { return raw; } }
+    if (isJson(c.type)) {
+      try { return JSON.parse(raw); }
+      catch { throw new Error(`${c.name}: invalid JSON`); }
+    }
     return raw;
   };
 
