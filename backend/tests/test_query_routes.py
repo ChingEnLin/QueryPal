@@ -9,6 +9,8 @@ from models.schemas import (
     Collection,
     DBContext,
     CollectionContext,
+    EvaluateWriteRequest,
+    SchemaRelationshipsRequest,
 )
 from models.analyze import AnalyzeRequest
 
@@ -18,7 +20,7 @@ def test_nl2query(client):
     # Mock dependencies
     with (
         patch("routes.query.run_query_generator") as mock_generate,
-        patch("routes.query.exchange_token_obo") as mock_exchange,
+        patch("routes.query.exchange_token_obo"),
         patch(
             "services.rbac.extract_claims_from_token",
             return_value=TokenClaims(email="user@test.com", roles=["Analyst"]),
@@ -118,7 +120,7 @@ def test_execute_query_success(client):
 
         # Verify all mocks were called
         mock_exchange.assert_called_once_with("valid-token")
-        mock_get_conn.assert_called_once_with("test-account", "access-token")
+        mock_get_conn.assert_called_once_with("test-account", "access-token", None)
         mock_execute.assert_called_once_with(
             "connection-string", "test-db", "db.users.find({})"
         )
@@ -159,6 +161,60 @@ def test_execute_query_mongo_error(client):
         assert response.status_code == 500
         data = response.json()
         assert "Collection not found" in data["detail"]
+
+
+def test_execute_query_rejects_protected_collection(client):
+    with (
+        patch("routes.query.exchange_token_obo") as mock_exchange,
+        patch(
+            "services.rbac.extract_claims_from_token",
+            return_value=TokenClaims(
+                email="user@test.com", roles=["Analyst"], oid="general-oid"
+            ),
+        ),
+    ):
+        execute_input = ExecuteInput(
+            account_id="test-account",
+            database_name="dataflow",
+            query="db['upload-data'].find({})",
+        )
+
+        response = client.post(
+            "/query/execute",
+            json=execute_input.model_dump(),
+            headers={"authorization": "Bearer valid-token"},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Collection access denied"
+        mock_exchange.assert_not_called()
+
+
+def test_infer_relationships_rejects_protected_collection(client):
+    with (
+        patch("routes.query.exchange_token_obo") as mock_exchange,
+        patch(
+            "services.rbac.extract_claims_from_token",
+            return_value=TokenClaims(
+                email="user@test.com", roles=["Analyst"], oid="general-oid"
+            ),
+        ),
+    ):
+        request = SchemaRelationshipsRequest(
+            account_id="test-account",
+            database_name="dataflow",
+            collection_names=["patient", "upload-data"],
+        )
+
+        response = client.post(
+            "/query/infer-relationships",
+            json=request.model_dump(),
+            headers={"authorization": "Bearer valid-token"},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == "Collection access denied"
+        mock_exchange.assert_not_called()
 
 
 def test_debug_query(client):
@@ -257,10 +313,6 @@ def test_explain_query(client):
         )
 
 
-from models.schemas import EvaluateWriteRequest
-from unittest.mock import patch, MagicMock
-
-
 def test_evaluate_write(client):
     """Test evaluating write query results."""
     with (
@@ -296,7 +348,7 @@ def test_evaluate_write(client):
         assert data["evaluation"] == "Looks good"
 
         mock_exchange.assert_called_once_with("valid-token")
-        mock_conn.assert_called_once_with("test-account", "access-token")
+        mock_conn.assert_called_once_with("test-account", "access-token", None)
         mock_evaluate.assert_called_once()
 
 
@@ -343,7 +395,7 @@ def test_execute_query_write_logging(client):
 
         # Verify all mocks were called
         mock_exchange.assert_called_once_with("valid-token")
-        mock_get_conn.assert_called_once_with("test-account", "access-token")
+        mock_get_conn.assert_called_once_with("test-account", "access-token", None)
         mock_execute.assert_called_once_with(
             "mongodb://mock-account:pass@host/db",
             "test-db",
@@ -353,7 +405,7 @@ def test_execute_query_write_logging(client):
         call_kwargs = mock_log.call_args[1]
         assert call_kwargs["user_email"] == "test@example.com"
         assert call_kwargs["operation"] == "update"
-        assert call_kwargs["database_name"] == "mock-account.test-db"
+        assert call_kwargs["database_name"] == "test-account.test-db"
         assert call_kwargs["collection_name"] == "users"
         assert call_kwargs["document_id"] == "query_generator"
         assert (
