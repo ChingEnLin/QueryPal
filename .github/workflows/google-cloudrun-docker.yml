@@ -74,6 +74,7 @@ jobs:
             DB_NAME=querypal
             DB_UNIX_SOCKET=/cloudsql/${{ env.PROJECT_ID }}:${{ env.REGION }}:querypal-db
             PG_ADMIN_LOGIN=Mongo AI Assistant
+            DATA_PROTECTION_COMMITTEE_OIDS=b8a3e095-43ac-41db-a6ae-7db57a05e9a1
           # Sensitive values are read directly from Secret Manager at runtime.
           # Secret must exist before first deploy (created by terraform/secrets.tf).
           secrets: |
@@ -83,6 +84,7 @@ jobs:
             GEMINI_API_KEY=querypal-gemini-api-key:latest
             DB_USER=querypal-db-user:latest
             DB_PASS=querypal-db-pass:latest
+            COSMOS_RBAC_CONNECTIONS=querypal-cosmos-rbac-connections:latest
           # vpc-egress=all-traffic so public endpoints (Azure Cosmos/Postgres)
           # exit via the static NAT egress IP allowlisted on their firewalls.
           # NOTE: keep comments out of the flags block below — the action parses

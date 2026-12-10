@@ -7,6 +7,7 @@ from services.azure_cosmos_resources import (
     get_collection_info_with_conn_str,
 )
 from services.rbac import require, Caller
+from services.cosmos_access import require_collection_access
 from models.schemas import AccountDetailsRequest, CollectionInfoRequest
 
 router = APIRouter()
@@ -30,8 +31,8 @@ def get_account_details(
 ):
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(data.account_id, access_token)
-    return get_cosmosdb_info_from_conn_str(connection_string)
+    connection_string = get_connection_string(data.account_id, access_token, caller.oid)
+    return get_cosmosdb_info_from_conn_str(connection_string, caller.oid)
 
 
 @router.post("/collection_info")
@@ -41,8 +42,9 @@ def get_collection_info(
     caller: Caller = Depends(require("query:read")),
 ):
     user_token = authorization.replace("Bearer ", "")
+    require_collection_access(caller.oid, data.database_name, data.collection_name)
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(data.account_id, access_token)
+    connection_string = get_connection_string(data.account_id, access_token, caller.oid)
     return get_collection_info_with_conn_str(
         connection_string, data.database_name, data.collection_name
     )

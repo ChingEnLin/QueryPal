@@ -7,12 +7,13 @@ resource "google_project_service" "secretmanager" {
 locals {
   # Map of secret IDs to a human-readable description.
   secrets = {
-    "querypal-azure-tenant-id"     = "Microsoft Entra ID tenant ID"
-    "querypal-azure-client-id"     = "Microsoft Entra ID app client ID"
-    "querypal-azure-client-secret" = "Microsoft Entra ID app client secret"
-    "querypal-gemini-api-key"      = "Google Gemini API key"
-    "querypal-db-user"             = "Cloud SQL PostgreSQL username"
-    "querypal-db-pass"             = "Cloud SQL PostgreSQL password"
+    "querypal-azure-tenant-id"         = "Microsoft Entra ID tenant ID"
+    "querypal-azure-client-id"         = "Microsoft Entra ID app client ID"
+    "querypal-azure-client-secret"     = "Microsoft Entra ID app client secret"
+    "querypal-gemini-api-key"          = "Google Gemini API key"
+    "querypal-db-user"                 = "Cloud SQL PostgreSQL username"
+    "querypal-db-pass"                 = "Cloud SQL PostgreSQL password"
+    "querypal-cosmos-rbac-connections" = "Per-account Mongo RBAC connection strings"
   }
 }
 

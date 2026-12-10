@@ -17,6 +17,8 @@ import pytest
 class _FakeReport:
     cosmos_account: str
     id: UUID
+    database: str = "dataflow"
+    collection: str = "patient"
 
 
 class _FakeStore:
@@ -186,3 +188,65 @@ def test_rate_finding_requires_bearer_token(client) -> None:  # type: ignore[no-
     )
     # require() (from services.rbac) rejects non-Bearer formats with 401.
     assert resp.status_code == 401
+
+
+def test_list_runs_hides_protected_collection_for_general_user(
+    client, auth_header, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from services.azure_auth import TokenClaims
+
+    monkeypatch.setattr(
+        "services.rbac.extract_claims_from_token",
+        lambda _t: TokenClaims(
+            email="alice@example.com", roles=["Analyst"], oid="general-oid"
+        ),
+    )
+    monkeypatch.setattr("routes.argus.exchange_token_obo", lambda _t: "arm-token")
+    monkeypatch.setattr(
+        "routes.argus._accessible_account_ids", lambda _t: ["/subscriptions/s/acct"]
+    )
+    monkeypatch.setattr(
+        "routes.argus.fetch_run_summaries",
+        lambda **_kwargs: [
+            {"database": "dataflow", "collection": "patient"},
+            {"database": "dataflow", "collection": "upload-data"},
+        ],
+    )
+
+    resp = client.get("/argus/runs", headers=auth_header)
+
+    assert resp.status_code == 200
+    assert resp.json()["runs"] == [{"database": "dataflow", "collection": "patient"}]
+
+
+def test_get_run_hides_protected_collection_for_general_user(
+    client, auth_header, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from services.azure_auth import TokenClaims
+
+    monkeypatch.setattr(
+        "services.rbac.extract_claims_from_token",
+        lambda _t: TokenClaims(
+            email="alice@example.com", roles=["Analyst"], oid="general-oid"
+        ),
+    )
+    monkeypatch.setattr(
+        "routes.argus._JOBS",
+        {
+            "protected-job": {
+                "status": "done",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "finished_at": "2026-01-01T00:01:00+00:00",
+                "report": None,
+                "error": None,
+                "database": "dataflow",
+                "collection": "upload-data",
+                "profile": "balanced",
+                "created_by": "alice@example.com",
+            }
+        },
+    )
+
+    resp = client.get("/argus/runs/protected-job", headers=auth_header)
+
+    assert resp.status_code == 404

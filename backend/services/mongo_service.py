@@ -1,8 +1,6 @@
 import datetime as _datetime
 
 from bson import ObjectId
-
-SCHEMA_FETCH_FAILED = "Could not fetch schema summary."
 import pymongo
 from pymongo.results import (
     UpdateResult,
@@ -10,6 +8,8 @@ from pymongo.results import (
     InsertManyResult,
     DeleteResult,
 )
+
+SCHEMA_FETCH_FAILED = "Could not fetch schema summary."
 
 
 def _iso_date(value: str) -> _datetime.datetime:
@@ -92,11 +92,13 @@ def get_database_schema_summary(
     database: str,
     access_token: str,
     collection_filter: list[str] = None,
+    caller_oid: str | None = None,
 ) -> str:
     from services.azure_cosmos_resources import get_connection_string
+    from services.cosmos_access import can_access_collection
 
     try:
-        connection_string = get_connection_string(account_id, access_token)
+        connection_string = get_connection_string(account_id, access_token, caller_oid)
         client = pymongo.MongoClient(connection_string)
         db = client[database]
         summary = []
@@ -110,6 +112,8 @@ def get_database_schema_summary(
         for collection_name in target_collections:
             # Skip system collections if scanning all (if explicit filter, try to fetch)
             if not collection_filter and collection_name.startswith("system."):
+                continue
+            if not can_access_collection(caller_oid, database, collection_name):
                 continue
 
             doc = db[collection_name].find_one()

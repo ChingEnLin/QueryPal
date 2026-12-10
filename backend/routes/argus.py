@@ -41,6 +41,10 @@ from services.argus_store import (
     set_report_created_by,
 )
 from services.azure_auth import exchange_token_obo
+from services.cosmos_access import (
+    can_access_collection,
+    require_collection_access,
+)
 from services.rbac import Caller, require
 from services.azure_cosmos_resources import (
     get_connection_string,
@@ -292,14 +296,18 @@ def _accessible_account_ids(access_token: str) -> list[str]:
 
 
 async def _execute_job(
-    job_id: str, req: AuditRequest, user_token: str, caller_email: Optional[str]
+    job_id: str,
+    req: AuditRequest,
+    user_token: str,
+    caller_email: Optional[str],
+    caller_oid: Optional[str],
 ) -> None:
     job = _JOBS[job_id]
     job["status"] = "running"
     try:
         access_token = await run_in_threadpool(exchange_token_obo, user_token)
         connection_string = await run_in_threadpool(
-            get_connection_string, req.account_id, access_token
+            get_connection_string, req.account_id, access_token, caller_oid
         )
     except Exception as exc:
         logger.exception(
@@ -473,6 +481,7 @@ async def run_audit(
     authorization: str = Header(...),
     caller: Caller = Depends(require("argus:write")),
 ):
+    require_collection_access(caller.oid, req.database, req.collection)
     user_token = authorization[7:]
     caller_email = caller.email
     if not _queue_has_capacity():
@@ -492,7 +501,7 @@ async def run_audit(
         "profile": req.profile,
         "created_by": caller_email,
     }
-    asyncio.create_task(_execute_job(job_id, req, user_token, caller_email))
+    asyncio.create_task(_execute_job(job_id, req, user_token, caller_email, caller.oid))
     return JSONResponse(
         status_code=202,
         content={"job_id": job_id, "status": "queued"},
@@ -511,6 +520,10 @@ async def get_run(
     # Scope job-status reads to the caller who created the job. Returning 404
     # (not 403) avoids leaking job existence to other tenants.
     if job.get("created_by") and job["created_by"] != caller_email:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if not can_access_collection(
+        caller.oid, job.get("database", ""), job.get("collection", "")
+    ):
         raise HTTPException(status_code=404, detail="Job not found")
     return JSONResponse(
         content={
@@ -549,6 +562,10 @@ async def get_run_events(
         raise HTTPException(status_code=404, detail="Job not found")
     if job.get("created_by") and job["created_by"] != caller_email:
         raise HTTPException(status_code=404, detail="Job not found")
+    if not can_access_collection(
+        caller.oid, job.get("database", ""), job.get("collection", "")
+    ):
+        raise HTTPException(status_code=404, detail="Job not found")
     live: Optional[LiveEventBuffer] = job.get("live")
     if live is None:
         # Run hasn't reached the observer-attach point yet (still waiting on
@@ -566,6 +583,8 @@ async def list_runs(
     limit: int = Query(default=20, ge=1, le=100),
     caller: Caller = Depends(require("query:read")),
 ):
+    if collection is not None:
+        require_collection_access(caller.oid, database or "dataflow", collection)
     user_token = authorization[7:]
     try:
         access_token = await run_in_threadpool(exchange_token_obo, user_token)
@@ -585,6 +604,13 @@ async def list_runs(
         collection=collection,
         limit=limit,
     )
+    rows = [
+        row
+        for row in rows
+        if can_access_collection(
+            caller.oid, row.get("database", ""), row.get("collection", "")
+        )
+    ]
     return JSONResponse(content={"runs": rows})
 
 
@@ -622,6 +648,10 @@ async def get_report(
 
     report = await report_task
     if report is None:
+        created_by_task.cancel()
+        accessible_task.cancel()
+        raise HTTPException(status_code=404, detail="Report not found")
+    if not can_access_collection(caller.oid, report.database, report.collection):
         created_by_task.cancel()
         accessible_task.cancel()
         raise HTTPException(status_code=404, detail="Report not found")
@@ -768,6 +798,9 @@ async def rate_finding(
 
     report = await report_task
     if report is None:
+        accessible_task.cancel()
+        raise HTTPException(status_code=404, detail="Report not found")
+    if not can_access_collection(caller.oid, report.database, report.collection):
         accessible_task.cancel()
         raise HTTPException(status_code=404, detail="Report not found")
 

@@ -1,7 +1,11 @@
 from cachetools import TTLCache, cached
+from functools import lru_cache
+import json
+from os import environ as env
 import requests
 import pymongo
 import bson
+from services.cosmos_access import can_access_collection, is_committee_member
 
 # Cache with max 100 entries and 10-minute TTL
 _cosmos_list_cache = TTLCache(maxsize=5, ttl=3600)
@@ -33,8 +37,38 @@ def list_cosmos_resources(access_token: str):
     return results
 
 
+@lru_cache(maxsize=1)
+def _rbac_connections() -> dict[str, dict[str, str]]:
+    raw = env.get("COSMOS_RBAC_CONNECTIONS", "")
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("COSMOS_RBAC_CONNECTIONS is not valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError("COSMOS_RBAC_CONNECTIONS must be a JSON object")
+
+    connections: dict[str, dict[str, str]] = {}
+    for account_id, credentials in parsed.items():
+        if not isinstance(account_id, str) or not isinstance(credentials, dict):
+            raise RuntimeError("COSMOS_RBAC_CONNECTIONS has an invalid account entry")
+        general = credentials.get("general")
+        committee = credentials.get("data_committee")
+        if not isinstance(general, str) or not isinstance(committee, str):
+            raise RuntimeError(
+                "Each COSMOS_RBAC_CONNECTIONS account requires general and "
+                "data_committee connection strings"
+            )
+        connections[account_id.lower()] = {
+            "general": general,
+            "data_committee": committee,
+        }
+    return connections
+
+
 @cached(_connection_string_cache)
-def get_connection_string(account_id: str, access_token: str) -> str:
+def _get_arm_connection_string(account_id: str, access_token: str) -> str:
     url = f"https://management.azure.com/{account_id}/listConnectionStrings?api-version=2023-03-15"
     headers = {"Authorization": f"Bearer {access_token}"}
     response = requests.post(url, headers=headers, timeout=10)
@@ -46,8 +80,22 @@ def get_connection_string(account_id: str, access_token: str) -> str:
     return conn_data["connectionStrings"][0]["connectionString"]
 
 
+def get_connection_string(
+    account_id: str, access_token: str, caller_oid: str | None = None
+) -> str:
+    credentials = _rbac_connections().get(account_id.lower())
+    if credentials:
+        credential_name = (
+            "data_committee" if is_committee_member(caller_oid) else "general"
+        )
+        return credentials[credential_name]
+    return _get_arm_connection_string(account_id, access_token)
+
+
 @cached(_database_info_cache)
-def get_cosmosdb_info_from_conn_str(connection_string: str):
+def get_cosmosdb_info_from_conn_str(
+    connection_string: str, caller_oid: str | None = None
+):
     client = pymongo.MongoClient(connection_string)
     db_names = client.list_database_names()
 
@@ -57,6 +105,8 @@ def get_cosmosdb_info_from_conn_str(connection_string: str):
         collection_names = db.list_collection_names()
         collections_info = []
         for name in collection_names:
+            if not can_access_collection(caller_oid, db_name, name):
+                continue
             count = db[name].count_documents({})
             collections_info.append({"name": name, "count": count})
 
