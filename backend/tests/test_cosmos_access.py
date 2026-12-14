@@ -1,7 +1,9 @@
 import json
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
+from pymongo.errors import OperationFailure
 
 from services import azure_cosmos_resources, cosmos_access
 
@@ -15,8 +17,10 @@ COMMITTEE_GROUP_ID = "fc1c0383-7094-47f9-871d-d2be994546a1"
 @pytest.fixture(autouse=True)
 def clear_cosmos_access_caches():
     azure_cosmos_resources._rbac_connections.cache_clear()
+    azure_cosmos_resources._database_info_cache.clear()
     yield
     azure_cosmos_resources._rbac_connections.cache_clear()
+    azure_cosmos_resources._database_info_cache.clear()
 
 
 def test_selects_general_and_committee_credentials(monkeypatch):
@@ -45,6 +49,63 @@ def test_selects_general_and_committee_credentials(monkeypatch):
         )
         == "mongodb://committee"
     )
+
+
+def test_account_discovery_skips_rbac_denied_collections(monkeypatch):
+    client = MagicMock()
+    dataflow_db = MagicMock()
+    test_db = MagicMock()
+    patient_collection = MagicMock()
+    denied_collection = MagicMock()
+
+    client.list_database_names.return_value = ["dataflow", "test"]
+    client.__getitem__.side_effect = {"dataflow": dataflow_db, "test": test_db}.get
+    dataflow_db.list_collection_names.return_value = ["patient", "upload-data"]
+    dataflow_db.__getitem__.return_value = patient_collection
+    patient_collection.count_documents.return_value = 221
+    test_db.list_collection_names.return_value = ["models"]
+    test_db.__getitem__.return_value = denied_collection
+    denied_collection.count_documents.side_effect = OperationFailure(
+        "not authorized", code=13
+    )
+    monkeypatch.setattr(
+        azure_cosmos_resources.pymongo, "MongoClient", lambda _connection: client
+    )
+
+    result = azure_cosmos_resources.get_cosmosdb_info_from_conn_str(
+        "mongodb://general", frozenset()
+    )
+
+    assert result == [
+        {
+            "name": "dataflow",
+            "collections": [{"name": "patient", "count": 221}],
+            "totalDocuments": 221,
+            "size": None,
+        }
+    ]
+
+
+def test_account_discovery_propagates_non_authorization_errors(monkeypatch):
+    client = MagicMock()
+    database = MagicMock()
+    collection = MagicMock()
+
+    client.list_database_names.return_value = ["dataflow"]
+    client.__getitem__.return_value = database
+    database.list_collection_names.return_value = ["patient"]
+    database.__getitem__.return_value = collection
+    collection.count_documents.side_effect = OperationFailure("timeout", code=50)
+    monkeypatch.setattr(
+        azure_cosmos_resources.pymongo, "MongoClient", lambda _connection: client
+    )
+
+    with pytest.raises(OperationFailure) as exc_info:
+        azure_cosmos_resources.get_cosmosdb_info_from_conn_str(
+            "mongodb://general", frozenset()
+        )
+
+    assert exc_info.value.code == 50
 
 
 def test_general_user_cannot_access_upload_data():
