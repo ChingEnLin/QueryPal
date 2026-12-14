@@ -1,5 +1,4 @@
 import ast
-from functools import lru_cache
 from os import environ as env
 from typing import Iterable, Optional
 
@@ -9,41 +8,39 @@ PROTECTED_DATABASE = "dataflow"
 PROTECTED_COLLECTION = "upload-data"
 
 
-@lru_cache(maxsize=1)
-def _committee_oids() -> frozenset[str]:
-    return frozenset(
-        oid.strip().lower()
-        for oid in env.get("DATA_PROTECTION_COMMITTEE_OIDS", "").split(",")
-        if oid.strip()
-    )
-
-
-def is_committee_member(caller_oid: Optional[str]) -> bool:
-    return bool(caller_oid and caller_oid.lower() in _committee_oids())
+def is_committee_member(caller_group_ids: Optional[Iterable[str]]) -> bool:
+    committee_group_id = env.get("DATA_PROTECTION_COMMITTEE_GROUP_OID", "").strip()
+    if not committee_group_id:
+        return False
+    return committee_group_id.lower() in {
+        group_id.lower() for group_id in caller_group_ids or ()
+    }
 
 
 def can_access_collection(
-    caller_oid: Optional[str], database: str, collection: str
+    caller_group_ids: Optional[Iterable[str]], database: str, collection: str
 ) -> bool:
     return not (
         database == PROTECTED_DATABASE
         and collection == PROTECTED_COLLECTION
-        and not is_committee_member(caller_oid)
+        and not is_committee_member(caller_group_ids)
     )
 
 
 def require_collection_access(
-    caller_oid: Optional[str], database: str, collection: str
+    caller_group_ids: Optional[Iterable[str]], database: str, collection: str
 ) -> None:
-    if not can_access_collection(caller_oid, database, collection):
+    if not can_access_collection(caller_group_ids, database, collection):
         raise HTTPException(status_code=403, detail="Collection access denied")
 
 
 def require_collections_access(
-    caller_oid: Optional[str], database: str, collections: Iterable[str]
+    caller_group_ids: Optional[Iterable[str]],
+    database: str,
+    collections: Iterable[str],
 ) -> None:
     for collection in collections:
-        require_collection_access(caller_oid, database, collection)
+        require_collection_access(caller_group_ids, database, collection)
 
 
 def _static_string(node: ast.AST) -> Optional[str]:
@@ -61,8 +58,10 @@ def _static_string(node: ast.AST) -> Optional[str]:
     return None
 
 
-def require_query_access(caller_oid: Optional[str], database: str, query: str) -> None:
-    if database != PROTECTED_DATABASE or is_committee_member(caller_oid):
+def require_query_access(
+    caller_group_ids: Optional[Iterable[str]], database: str, query: str
+) -> None:
+    if database != PROTECTED_DATABASE or is_committee_member(caller_group_ids):
         return
     try:
         tree = ast.parse(query)

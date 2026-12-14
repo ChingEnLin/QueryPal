@@ -74,7 +74,7 @@ jobs:
             DB_NAME=querypal
             DB_UNIX_SOCKET=/cloudsql/${{ env.PROJECT_ID }}:${{ env.REGION }}:querypal-db
             PG_ADMIN_LOGIN=Mongo AI Assistant
-            DATA_PROTECTION_COMMITTEE_OIDS=b8a3e095-43ac-41db-a6ae-7db57a05e9a1
+            DATA_PROTECTION_COMMITTEE_GROUP_OID=fc1c0383-7094-47f9-871d-d2be994546a1
           # Sensitive values are read directly from Secret Manager at runtime.
           # Secret must exist before first deploy (created by terraform/secrets.tf).
           secrets: |
