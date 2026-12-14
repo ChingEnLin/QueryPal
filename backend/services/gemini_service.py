@@ -51,7 +51,7 @@ Sample collection document (optional): {collection_context}
 Schema summary for ALL collections (for JOINs/lookups): {all_collections_schema}
 Intermediate context (optional): {intermediate_context}
 Return:
-only one line of pure pymongo query code (e.g., db["collection"].find(...))
+only one allow-listed pymongo expression starting from db["collection"] (e.g., db["collection"].find(...)); do not use imports, variables, getattr, arbitrary Python functions, or database/client traversal
 """
 
 PROMPT_TEMPLATE_DEBUG = """

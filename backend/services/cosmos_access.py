@@ -67,7 +67,7 @@ def require_query_access(caller_oid: Optional[str], database: str, query: str) -
     try:
         tree = ast.parse(query)
     except SyntaxError:
-        return
+        raise HTTPException(status_code=403, detail="Collection access denied")
 
     for node in ast.walk(tree):
         if (
@@ -89,8 +89,5 @@ def require_query_access(caller_oid: Optional[str], database: str, query: str) -
             if collection is None or collection == PROTECTED_COLLECTION:
                 raise HTTPException(status_code=403, detail="Collection access denied")
 
-    if any(
-        isinstance(node, ast.Constant) and node.value == PROTECTED_COLLECTION
-        for node in ast.walk(tree)
-    ):
+    if any(_static_string(node) == PROTECTED_COLLECTION for node in ast.walk(tree)):
         raise HTTPException(status_code=403, detail="Collection access denied")

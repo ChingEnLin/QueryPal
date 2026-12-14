@@ -89,3 +89,23 @@ def test_general_user_cannot_hide_protected_collection_in_expression(query):
         cosmos_access.require_query_access("general-oid", "dataflow", query)
 
     assert exc_info.value.status_code == 403
+
+
+def test_general_user_query_check_fails_closed_on_invalid_syntax():
+    with pytest.raises(HTTPException) as exc_info:
+        cosmos_access.require_query_access("general-oid", "dataflow", "db[")
+
+    assert exc_info.value.status_code == 403
+
+
+def test_general_user_cannot_hide_lookup_collection_in_expression():
+    query = (
+        "db['patient'].aggregate(["
+        "{'$lookup': {'from': 'upload-' + 'data', 'localField': '_id', "
+        "'foreignField': 'patient_id', 'as': 'uploads'}}])"
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        cosmos_access.require_query_access("general-oid", "dataflow", query)
+
+    assert exc_info.value.status_code == 403

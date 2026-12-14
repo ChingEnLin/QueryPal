@@ -190,6 +190,36 @@ def test_execute_query_rejects_protected_collection(client):
         mock_exchange.assert_not_called()
 
 
+def test_execute_query_cannot_read_process_environment(client, monkeypatch):
+    monkeypatch.setenv(
+        "COSMOS_RBAC_CONNECTIONS",
+        '{"account":{"general":"general","data_committee":"committee-secret"}}',
+    )
+    with (
+        patch("routes.query.exchange_token_obo", return_value="access-token"),
+        patch("routes.query.get_connection_string", return_value="mongodb://localhost"),
+        patch("services.mongo_service.pymongo.MongoClient"),
+        patch(
+            "services.rbac.extract_claims_from_token",
+            return_value=TokenClaims(
+                email="user@test.com", roles=["Analyst"], oid="general-oid"
+            ),
+        ),
+    ):
+        response = client.post(
+            "/query/execute",
+            json={
+                "account_id": "test-account",
+                "database_name": "dataflow",
+                "query": "__import__('os').environ['COSMOS_RBAC_CONNECTIONS']",
+            },
+            headers={"authorization": "Bearer valid-token"},
+        )
+
+    assert response.status_code == 500
+    assert "committee-secret" not in response.text
+
+
 def test_infer_relationships_rejects_protected_collection(client):
     with (
         patch("routes.query.exchange_token_obo") as mock_exchange,

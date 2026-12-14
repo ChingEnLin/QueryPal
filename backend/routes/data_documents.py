@@ -26,7 +26,7 @@ from services.data_documents_service import (
     get_document_history,
 )
 from services.azure_auth import exchange_token_obo
-from services.azure_cosmos_resources import get_connection_string
+from services.azure_cosmos_resources import get_connection_string, list_cosmos_resources
 from services.cosmos_access import (
     require_collection_access,
     require_collections_access,
@@ -223,9 +223,18 @@ def delete_document_route(
 @router.post("/document_history", response_model=DocumentHistoryResponse)
 def get_document_history_route(
     body: DocumentHistoryRequest = Body(...),
+    authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
     require_collection_access(caller.oid, body.database_name, body.collection_name)
+    access_token = exchange_token_obo(authorization.replace("Bearer ", ""))
+    accessible_account_ids = {
+        account["id"].lower()
+        for account in list_cosmos_resources(access_token)
+        if account.get("id")
+    }
+    if body.account_id.lower() not in accessible_account_ids:
+        raise HTTPException(status_code=403, detail="Cosmos account access denied")
 
     account_name = body.account_id.rstrip("/").split("/")[-1]
     account_database = f"{account_name}.{body.database_name}"
