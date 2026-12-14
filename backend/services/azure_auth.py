@@ -130,6 +130,7 @@ def get_app_token(scope: str) -> str:
 class TokenClaims:
     email: Optional[str] = None
     roles: list[str] = field(default_factory=list)
+    groups: list[str] = field(default_factory=list)
     oid: Optional[str] = None
     display_name: Optional[str] = None
 
@@ -151,9 +152,13 @@ def extract_claims_from_token(token: str) -> TokenClaims:
     roles = payload.get("roles") or []
     if not isinstance(roles, list):
         roles = [str(roles)]
+    groups = payload.get("groups") or []
+    if not isinstance(groups, list):
+        groups = [str(groups)]
     return TokenClaims(
         email=email,
         roles=[str(r) for r in roles],
+        groups=[str(group) for group in groups],
         oid=payload.get("oid"),
         display_name=payload.get("name"),
     )

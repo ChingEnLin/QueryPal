@@ -2,6 +2,7 @@ from cachetools import TTLCache, cached
 from functools import lru_cache
 import json
 from os import environ as env
+from typing import Iterable
 import requests
 import pymongo
 import bson
@@ -81,12 +82,14 @@ def _get_arm_connection_string(account_id: str, access_token: str) -> str:
 
 
 def get_connection_string(
-    account_id: str, access_token: str, caller_oid: str | None = None
+    account_id: str,
+    access_token: str,
+    caller_group_ids: Iterable[str] | None = None,
 ) -> str:
     credentials = _rbac_connections().get(account_id.lower())
     if credentials:
         credential_name = (
-            "data_committee" if is_committee_member(caller_oid) else "general"
+            "data_committee" if is_committee_member(caller_group_ids) else "general"
         )
         return credentials[credential_name]
     return _get_arm_connection_string(account_id, access_token)
@@ -94,7 +97,7 @@ def get_connection_string(
 
 @cached(_database_info_cache)
 def get_cosmosdb_info_from_conn_str(
-    connection_string: str, caller_oid: str | None = None
+    connection_string: str, caller_group_ids: frozenset[str] | None = None
 ):
     client = pymongo.MongoClient(connection_string)
     db_names = client.list_database_names()
@@ -105,7 +108,7 @@ def get_cosmosdb_info_from_conn_str(
         collection_names = db.list_collection_names()
         collections_info = []
         for name in collection_names:
-            if not can_access_collection(caller_oid, db_name, name):
+            if not can_access_collection(caller_group_ids, db_name, name):
                 continue
             count = db[name].count_documents({})
             collections_info.append({"name": name, "count": count})
