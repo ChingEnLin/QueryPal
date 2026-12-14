@@ -42,10 +42,12 @@ def get_documents(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection_name)
+    require_collection_access(caller.groups, body.database_name, body.collection_name)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
     return fetch_documents(
         connection_string=connection_string,
         database_name=body.database_name,
@@ -63,10 +65,12 @@ def get_documents_query_code(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection_name)
+    require_collection_access(caller.groups, body.database_name, body.collection_name)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
 
     # Needs to initialize MongoClient briefly to access find_one if 'all' keys are used in the algorithm
     from pymongo import MongoClient
@@ -91,10 +95,12 @@ def put_update_document(
     authorization: str = Header(...),
     caller: Caller = Depends(require("data:write")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection)
+    require_collection_access(caller.groups, body.database_name, body.collection)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
     user_id = caller.email
     updated_doc = update_document(
         connection_string=connection_string,
@@ -121,10 +127,12 @@ def find_by_id(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
-    require_collections_access(caller.oid, body.database_name, body.collection_names)
+    require_collections_access(caller.groups, body.database_name, body.collection_names)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
     doc, collection_name = find_document_by_id(
         connection_string=connection_string,
         database_name=body.database_name,
@@ -149,10 +157,12 @@ def single_document(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection_name)
+    require_collection_access(caller.groups, body.database_name, body.collection_name)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
     doc = get_single_document(
         connection_string=connection_string,
         database_name=body.database_name,
@@ -174,10 +184,12 @@ def insert_document_route(
     authorization: str = Header(...),
     caller: Caller = Depends(require("data:write")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection_name)
+    require_collection_access(caller.groups, body.database_name, body.collection_name)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
     user_id = caller.email
     inserted_doc = insert_document(
         connection_string=connection_string,
@@ -200,10 +212,12 @@ def delete_document_route(
     authorization: str = Header(...),
     caller: Caller = Depends(require("data:write")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection_name)
+    require_collection_access(caller.groups, body.database_name, body.collection_name)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(body.account_id, access_token, caller.oid)
+    connection_string = get_connection_string(
+        body.account_id, access_token, caller.groups
+    )
     user_id = caller.email
     success = delete_document(
         connection_string=connection_string,
@@ -226,7 +240,7 @@ def get_document_history_route(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
-    require_collection_access(caller.oid, body.database_name, body.collection_name)
+    require_collection_access(caller.groups, body.database_name, body.collection_name)
     access_token = exchange_token_obo(authorization.replace("Bearer ", ""))
     accessible_account_ids = {
         account["id"].lower()

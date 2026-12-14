@@ -10,7 +10,7 @@ from services.azure_auth import (
     extract_email_from_token,
     _verify_and_decode,
 )
-from services.rbac import resolve_permissions, ROLE_PERMISSIONS
+from services.rbac import build_caller, resolve_permissions
 from services.rbac import require, Caller as RbacCaller
 
 
@@ -96,6 +96,27 @@ def test_extract_claims_missing_roles_defaults_empty():
     claims = extract_claims_from_token(token)
     assert claims.email == "a@b.com"
     assert claims.roles == []
+
+
+def test_extract_claims_reads_security_groups():
+    token = make_jwt({"email": "a@b.com", "groups": ["GROUP-A", "group-b"]})
+    claims = extract_claims_from_token(token)
+    assert claims.groups == ["GROUP-A", "group-b"]
+
+
+def test_extract_claims_missing_groups_defaults_empty():
+    token = make_jwt({"email": "a@b.com"})
+    claims = extract_claims_from_token(token)
+    assert claims.groups == []
+
+
+def test_build_caller_normalizes_security_groups(monkeypatch):
+    monkeypatch.setattr("services.rbac.upsert_user", lambda **_kwargs: None)
+    token = make_jwt({"email": "a@b.com", "groups": ["GROUP-A", "group-b"]})
+
+    caller = build_caller(f"Bearer {token}")
+
+    assert caller.groups == frozenset({"group-a", "group-b"})
 
 
 def test_extract_email_from_token_still_works():

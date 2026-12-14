@@ -84,7 +84,7 @@ def nl2query(
     caller: Caller = Depends(require("query:read")),
 ):
     collections = [col.name for col in prompt.db_context.collections]
-    require_collections_access(caller.oid, prompt.db_context.name, collections)
+    require_collections_access(caller.groups, prompt.db_context.name, collections)
     try:
         user_token = authorization.replace("Bearer ", "")
         access_token = exchange_token_obo(user_token)
@@ -105,10 +105,10 @@ def nl2query(
                 prompt.account_id,
                 prompt.db_context.name,
                 access_token,
-                caller_oid=caller.oid,
+                caller_group_ids=caller.groups,
             )
         connection_string = get_connection_string(
-            prompt.account_id, access_token, caller.oid
+            prompt.account_id, access_token, caller.groups
         )
     except Exception as e:
         print(
@@ -157,7 +157,7 @@ def infer_relationships(
     caller: Caller = Depends(require("query:read")),
 ):
     require_collections_access(
-        caller.oid, request.database_name, request.collection_names
+        caller.groups, request.database_name, request.collection_names
     )
     try:
         user_token = authorization.replace("Bearer ", "")
@@ -169,7 +169,7 @@ def infer_relationships(
             request.database_name,
             access_token,
             collection_filter=request.collection_names,
-            caller_oid=caller.oid,
+            caller_group_ids=caller.groups,
         )
 
         return generate_schema_relationships(schema_summary, model=request.model)
@@ -185,11 +185,11 @@ def execute(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
-    require_query_access(caller.oid, query.database_name, query.query)
+    require_query_access(caller.groups, query.database_name, query.query)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
     connection_string = get_connection_string(
-        query.account_id, access_token, caller.oid
+        query.account_id, access_token, caller.groups
     )
     result = execute_mongo_query(connection_string, query.database_name, query.query)
     if isinstance(result, dict) and "error" in result:
@@ -285,11 +285,11 @@ def evaluate_write(
     Requires authentication via Bearer token.
     """
     user_token = authorization.replace("Bearer ", "")
-    require_query_access(caller.oid, body.database_name, body.query_code)
+    require_query_access(caller.groups, body.database_name, body.query_code)
     access_token = exchange_token_obo(user_token)
     try:
         connection_string = get_connection_string(
-            body.account_id, access_token, caller.oid
+            body.account_id, access_token, caller.groups
         )
     except Exception as e:
         print(

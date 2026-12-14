@@ -300,14 +300,14 @@ async def _execute_job(
     req: AuditRequest,
     user_token: str,
     caller_email: Optional[str],
-    caller_oid: Optional[str],
+    caller_group_ids: frozenset[str],
 ) -> None:
     job = _JOBS[job_id]
     job["status"] = "running"
     try:
         access_token = await run_in_threadpool(exchange_token_obo, user_token)
         connection_string = await run_in_threadpool(
-            get_connection_string, req.account_id, access_token, caller_oid
+            get_connection_string, req.account_id, access_token, caller_group_ids
         )
     except Exception as exc:
         logger.exception(
@@ -481,7 +481,7 @@ async def run_audit(
     authorization: str = Header(...),
     caller: Caller = Depends(require("argus:write")),
 ):
-    require_collection_access(caller.oid, req.database, req.collection)
+    require_collection_access(caller.groups, req.database, req.collection)
     user_token = authorization[7:]
     caller_email = caller.email
     if not _queue_has_capacity():
@@ -501,7 +501,9 @@ async def run_audit(
         "profile": req.profile,
         "created_by": caller_email,
     }
-    asyncio.create_task(_execute_job(job_id, req, user_token, caller_email, caller.oid))
+    asyncio.create_task(
+        _execute_job(job_id, req, user_token, caller_email, caller.groups)
+    )
     return JSONResponse(
         status_code=202,
         content={"job_id": job_id, "status": "queued"},
@@ -522,7 +524,7 @@ async def get_run(
     if job.get("created_by") and job["created_by"] != caller_email:
         raise HTTPException(status_code=404, detail="Job not found")
     if not can_access_collection(
-        caller.oid, job.get("database", ""), job.get("collection", "")
+        caller.groups, job.get("database", ""), job.get("collection", "")
     ):
         raise HTTPException(status_code=404, detail="Job not found")
     return JSONResponse(
@@ -563,7 +565,7 @@ async def get_run_events(
     if job.get("created_by") and job["created_by"] != caller_email:
         raise HTTPException(status_code=404, detail="Job not found")
     if not can_access_collection(
-        caller.oid, job.get("database", ""), job.get("collection", "")
+        caller.groups, job.get("database", ""), job.get("collection", "")
     ):
         raise HTTPException(status_code=404, detail="Job not found")
     live: Optional[LiveEventBuffer] = job.get("live")
@@ -584,7 +586,7 @@ async def list_runs(
     caller: Caller = Depends(require("query:read")),
 ):
     if collection is not None:
-        require_collection_access(caller.oid, database or "dataflow", collection)
+        require_collection_access(caller.groups, database or "dataflow", collection)
     user_token = authorization[7:]
     try:
         access_token = await run_in_threadpool(exchange_token_obo, user_token)
@@ -608,7 +610,7 @@ async def list_runs(
         row
         for row in rows
         if can_access_collection(
-            caller.oid, row.get("database", ""), row.get("collection", "")
+            caller.groups, row.get("database", ""), row.get("collection", "")
         )
     ]
     return JSONResponse(content={"runs": rows})
@@ -651,7 +653,7 @@ async def get_report(
         created_by_task.cancel()
         accessible_task.cancel()
         raise HTTPException(status_code=404, detail="Report not found")
-    if not can_access_collection(caller.oid, report.database, report.collection):
+    if not can_access_collection(caller.groups, report.database, report.collection):
         created_by_task.cancel()
         accessible_task.cancel()
         raise HTTPException(status_code=404, detail="Report not found")
@@ -800,7 +802,7 @@ async def rate_finding(
     if report is None:
         accessible_task.cancel()
         raise HTTPException(status_code=404, detail="Report not found")
-    if not can_access_collection(caller.oid, report.database, report.collection):
+    if not can_access_collection(caller.groups, report.database, report.collection):
         accessible_task.cancel()
         raise HTTPException(status_code=404, detail="Report not found")
 

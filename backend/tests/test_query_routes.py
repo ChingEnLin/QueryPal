@@ -120,7 +120,9 @@ def test_execute_query_success(client):
 
         # Verify all mocks were called
         mock_exchange.assert_called_once_with("valid-token")
-        mock_get_conn.assert_called_once_with("test-account", "access-token", None)
+        mock_get_conn.assert_called_once_with(
+            "test-account", "access-token", frozenset()
+        )
         mock_execute.assert_called_once_with(
             "connection-string", "test-db", "db.users.find({})"
         )
@@ -378,7 +380,7 @@ def test_evaluate_write(client):
         assert data["evaluation"] == "Looks good"
 
         mock_exchange.assert_called_once_with("valid-token")
-        mock_conn.assert_called_once_with("test-account", "access-token", None)
+        mock_conn.assert_called_once_with("test-account", "access-token", frozenset())
         mock_evaluate.assert_called_once()
 
 
@@ -425,7 +427,9 @@ def test_execute_query_write_logging(client):
 
         # Verify all mocks were called
         mock_exchange.assert_called_once_with("valid-token")
-        mock_get_conn.assert_called_once_with("test-account", "access-token", None)
+        mock_get_conn.assert_called_once_with(
+            "test-account", "access-token", frozenset()
+        )
         mock_execute.assert_called_once_with(
             "mongodb://mock-account:pass@host/db",
             "test-db",
