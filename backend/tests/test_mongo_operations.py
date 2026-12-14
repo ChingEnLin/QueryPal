@@ -141,14 +141,32 @@ class TestMongoService:
         assert result == 2
 
     @patch("services.mongo_service.pymongo.MongoClient")
+    def test_execute_mongo_query_supports_aggregate_and_cursor_chaining(
+        self, mock_mongo_client, mock_client, sample_documents
+    ):
+        mock_mongo_client.return_value = mock_client
+        collection = mock_client["test_db"]["test_collection"]
+        collection.insert_many(sample_documents)
+
+        aggregate_result = execute_mongo_query(
+            "mongodb://localhost",
+            "test_db",
+            'db["test_collection"].aggregate([{"$match": {"age": {"$gte": 25}}}])',
+        )
+        find_result = execute_mongo_query(
+            "mongodb://localhost",
+            "test_db",
+            'db["test_collection"].find({}).sort("age", 1).limit(1)',
+        )
+
+        assert len(aggregate_result) == 2
+        assert [doc["name"] for doc in find_result] == ["Jane Smith"]
+
+    @patch("services.mongo_service.pymongo.MongoClient")
     def test_execute_mongo_query_with_datetime_in_scope(
         self, mock_mongo_client, mock_client, sample_documents
     ):
-        """Regression: `datetime` must be in the eval scope.
-
-        Previously the sandbox scope was only {db, ObjectId}, so a query using
-        `datetime.datetime(...)` failed with `name 'datetime' is not defined`.
-        """
+        """The allow-listed parser supports datetime values."""
         # Setup
         mock_mongo_client.return_value = mock_client
         db = mock_client["test_db"]
@@ -208,6 +226,24 @@ class TestMongoService:
         # Assert
         assert "error" in result
         assert "exception_type" in result
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "__import__('os').environ['COSMOS_RBAC_CONNECTIONS']",
+            "db.client['dataflow']['upload-data'].find({})",
+            "getattr(db, 'upload-' + 'data').find({})",
+        ],
+    )
+    @patch("services.mongo_service.pymongo.MongoClient")
+    def test_execute_mongo_query_rejects_non_pymongo_expressions(
+        self, mock_mongo_client, mock_client, query
+    ):
+        mock_mongo_client.return_value = mock_client
+
+        result = execute_mongo_query("mongodb://localhost", "other", query)
+
+        assert result["exception_type"] == "ValueError"
 
     def test_transform_mongo_result_with_objectid(self):
         """Test transform_mongo_result with ObjectId conversion."""

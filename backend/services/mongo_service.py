@@ -1,8 +1,7 @@
+import ast
 import datetime as _datetime
 
 from bson import ObjectId
-
-SCHEMA_FETCH_FAILED = "Could not fetch schema summary."
 import pymongo
 from pymongo.results import (
     UpdateResult,
@@ -11,38 +10,142 @@ from pymongo.results import (
     DeleteResult,
 )
 
+SCHEMA_FETCH_FAILED = "Could not fetch schema summary."
+
 
 def _iso_date(value: str) -> _datetime.datetime:
-    """mongosh-style ISODate() shim.
-
-    The LLM instinctively reaches for `ISODate("...")` (mongosh/JS syntax). The
-    real executor here is Python `eval()` against PyMongo, so we provide a shim
-    that turns the string into a timezone-aware datetime PyMongo understands.
-    """
     return _datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _build_query_scope(db):
-    """Globals exposed to the eval'd query string.
+_COLLECTION_METHODS = {
+    "aggregate",
+    "count_documents",
+    "delete_many",
+    "delete_one",
+    "distinct",
+    "find",
+    "find_one",
+    "insert_many",
+    "insert_one",
+    "replace_one",
+    "update_many",
+    "update_one",
+}
+_CURSOR_METHODS = {"limit", "skip", "sort"}
 
-    Note: queries are evaluated as a single Python *expression*, so they must
-    not contain `import` statements. `datetime` is provided here so that
-    `datetime.datetime(2025, 1, 1)` resolves without an import.
-    """
-    return {
-        "db": db,
-        "ObjectId": ObjectId,
-        "datetime": _datetime,
-        "ISODate": _iso_date,
-    }
+
+class _MongoQueryInterpreter:
+    def __init__(self, db):
+        self.db = db
+
+    def run(self, query: str):
+        return self._call(ast.parse(query, mode="eval").body)
+
+    def _collection(self, node: ast.AST):
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "db"
+        ):
+            name = self._value(node.slice)
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "db"
+        ):
+            name = node.attr
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "db"
+            and node.func.attr == "get_collection"
+            and len(node.args) == 1
+            and not node.keywords
+        ):
+            name = self._value(node.args[0])
+        else:
+            raise ValueError("Query must start with a collection on db")
+        if not isinstance(name, str):
+            raise ValueError("Collection name must be a string")
+        return self.db[name]
+
+    def _call(self, node: ast.AST):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            raise ValueError("Only allow-listed PyMongo calls are supported")
+
+        args = [self._value(arg) for arg in node.args]
+        kwargs = {
+            keyword.arg: self._value(keyword.value)
+            for keyword in node.keywords
+            if keyword.arg is not None
+        }
+        if len(kwargs) != len(node.keywords):
+            raise ValueError("Expanded keyword arguments are not supported")
+
+        try:
+            target = self._collection(node.func.value)
+            allowed = _COLLECTION_METHODS
+        except ValueError:
+            target = self._call(node.func.value)
+            allowed = _CURSOR_METHODS
+
+        if node.func.attr not in allowed:
+            raise ValueError(f"Unsupported PyMongo method: {node.func.attr}")
+        return getattr(target, node.func.attr)(*args, **kwargs)
+
+    def _value(self, node: ast.AST):
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Dict):
+            return {
+                self._value(key): self._value(value)
+                for key, value in zip(node.keys, node.values)
+            }
+        if isinstance(node, ast.List):
+            return [self._value(value) for value in node.elts]
+        if isinstance(node, ast.Tuple):
+            return tuple(self._value(value) for value in node.elts)
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return -self._value(node.operand)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self._value(node.left) + self._value(node.right)
+        if isinstance(node, ast.Attribute) and (
+            isinstance(node.value, ast.Attribute)
+            and isinstance(node.value.value, ast.Name)
+            and node.value.value.id == "datetime"
+            and node.value.attr == "timezone"
+            and node.attr == "utc"
+        ):
+            return _datetime.timezone.utc
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id == "ObjectId":
+                return ObjectId(*[self._value(arg) for arg in node.args])
+            if node.func.id == "ISODate":
+                return _iso_date(*[self._value(arg) for arg in node.args])
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "datetime"
+            and node.func.attr == "datetime"
+        ):
+            return _datetime.datetime(
+                *[self._value(arg) for arg in node.args],
+                **{
+                    keyword.arg: self._value(keyword.value)
+                    for keyword in node.keywords
+                    if keyword.arg is not None
+                },
+            )
+        raise ValueError("Unsupported query expression")
 
 
 def execute_mongo_query(connection_string: str, database: str, query: str):
     client = pymongo.MongoClient(connection_string)
     db = client[database]
     try:
-        # Evaluate the query string in a sandboxed scope. See _build_query_scope.
-        query_result = eval(query, _build_query_scope(db))
+        query_result = _MongoQueryInterpreter(db).run(query)
     except Exception as e:
         # Return the exception to be handled by the endpoint
         return {"error": str(e), "exception_type": type(e).__name__}
@@ -92,11 +195,13 @@ def get_database_schema_summary(
     database: str,
     access_token: str,
     collection_filter: list[str] = None,
+    caller_oid: str | None = None,
 ) -> str:
     from services.azure_cosmos_resources import get_connection_string
+    from services.cosmos_access import can_access_collection
 
     try:
-        connection_string = get_connection_string(account_id, access_token)
+        connection_string = get_connection_string(account_id, access_token, caller_oid)
         client = pymongo.MongoClient(connection_string)
         db = client[database]
         summary = []
@@ -110,6 +215,8 @@ def get_database_schema_summary(
         for collection_name in target_collections:
             # Skip system collections if scanning all (if explicit filter, try to fetch)
             if not collection_filter and collection_name.startswith("system."):
+                continue
+            if not can_access_collection(caller_oid, database, collection_name):
                 continue
 
             doc = db[collection_name].find_one()

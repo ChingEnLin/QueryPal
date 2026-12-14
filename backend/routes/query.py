@@ -33,6 +33,10 @@ from services.analyze_service import analyze_query_result
 from services.evaluate_write_service import evaluate_write_result
 from services.data_documents_service import log_write_operation
 from services.rbac import require, Caller
+from services.cosmos_access import (
+    require_collections_access,
+    require_query_access,
+)
 from pymongo.results import (
     UpdateResult,
     InsertOneResult,
@@ -41,7 +45,6 @@ from pymongo.results import (
 )
 import ast
 import logging
-import re
 from google import genai
 
 logger = logging.getLogger(__name__)
@@ -80,6 +83,8 @@ def nl2query(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
+    collections = [col.name for col in prompt.db_context.collections]
+    require_collections_access(caller.oid, prompt.db_context.name, collections)
     try:
         user_token = authorization.replace("Bearer ", "")
         access_token = exchange_token_obo(user_token)
@@ -97,17 +102,20 @@ def nl2query(
         # Fallback: fetch schema summary from DB
         else:
             schema_summary = get_database_schema_summary(
-                prompt.account_id, prompt.db_context.name, access_token
+                prompt.account_id,
+                prompt.db_context.name,
+                access_token,
+                caller_oid=caller.oid,
             )
-        connection_string = get_connection_string(prompt.account_id, access_token)
+        connection_string = get_connection_string(
+            prompt.account_id, access_token, caller.oid
+        )
     except Exception as e:
         print(
             f"[ERROR] Failed to fetch schema/connection for account {prompt.account_id}: {e}"
         )
         schema_summary = "Could not fetch schema summary."
         connection_string = ""
-
-    collections = [col.name for col in prompt.db_context.collections]
 
     relationship_context = ""
     if (
@@ -148,6 +156,9 @@ def infer_relationships(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
+    require_collections_access(
+        caller.oid, request.database_name, request.collection_names
+    )
     try:
         user_token = authorization.replace("Bearer ", "")
         access_token = exchange_token_obo(user_token)
@@ -158,6 +169,7 @@ def infer_relationships(
             request.database_name,
             access_token,
             collection_filter=request.collection_names,
+            caller_oid=caller.oid,
         )
 
         return generate_schema_relationships(schema_summary, model=request.model)
@@ -173,9 +185,12 @@ def execute(
     authorization: str = Header(...),
     caller: Caller = Depends(require("query:read")),
 ):
+    require_query_access(caller.oid, query.database_name, query.query)
     user_token = authorization.replace("Bearer ", "")
     access_token = exchange_token_obo(user_token)
-    connection_string = get_connection_string(query.account_id, access_token)
+    connection_string = get_connection_string(
+        query.account_id, access_token, caller.oid
+    )
     result = execute_mongo_query(connection_string, query.database_name, query.query)
     if isinstance(result, dict) and "error" in result:
         raise HTTPException(
@@ -200,8 +215,7 @@ def execute(
 
             collection = extract_collection_name(query.query)
 
-            match = re.search(r"//([^:@]+)", connection_string)
-            account_name = match.group(1) if match else "unknown"
+            account_name = query.account_id.rstrip("/").split("/")[-1]
             account_database = f"{account_name}.{query.database_name}"
 
             transformed_res = transform_mongo_result(result)
@@ -271,9 +285,12 @@ def evaluate_write(
     Requires authentication via Bearer token.
     """
     user_token = authorization.replace("Bearer ", "")
+    require_query_access(caller.oid, body.database_name, body.query_code)
     access_token = exchange_token_obo(user_token)
     try:
-        connection_string = get_connection_string(body.account_id, access_token)
+        connection_string = get_connection_string(
+            body.account_id, access_token, caller.oid
+        )
     except Exception as e:
         print(
             f"[ERROR] Failed to fetch connection string for account {body.account_id}: {e}"
