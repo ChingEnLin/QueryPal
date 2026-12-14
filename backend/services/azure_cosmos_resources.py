@@ -110,9 +110,16 @@ def get_cosmosdb_info_from_conn_str(
         for name in collection_names:
             if not can_access_collection(caller_group_ids, db_name, name):
                 continue
-            count = db[name].count_documents({})
+            try:
+                count = db[name].count_documents({})
+            except pymongo.errors.OperationFailure as exc:
+                if exc.code == 13:
+                    continue
+                raise
             collections_info.append({"name": name, "count": count})
 
+        if collection_names and not collections_info:
+            continue
         all_info.append(
             {
                 "name": db_name,
