@@ -37,6 +37,7 @@ const PostgresDataExplorerPage: React.FC = () => {
   const [colNames, setColNames] = useState<string[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
+  const [pageInput, setPageInput] = useState('1');
   const [filters, setFilters] = useState<PgFilter[]>([]);
   const [sort, setSort] = useState<PgSort | null | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -112,6 +113,12 @@ const PostgresDataExplorerPage: React.FC = () => {
         serverId, database, schema: activeSchema, table: activeTable,
         filters, sort, limit: PAGE_SIZE, offset: page * PAGE_SIZE,
       });
+      const lastPage = Math.max(0, Math.ceil(out.total / PAGE_SIZE) - 1);
+      if (page > lastPage) {
+        setTotal(out.total);
+        setPage(lastPage);
+        return;
+      }
       setRows(out.rows); setColNames(out.columns); setTotal(out.total); setPk(out.pk);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -121,6 +128,7 @@ const PostgresDataExplorerPage: React.FC = () => {
   }, [activeKey, serverId, database, filters, sort, page]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
+  useEffect(() => { setPageInput(String(page + 1)); }, [page]);
 
   // Manual table pick clears the view; the column-load effect only loads
   // columns (it must NOT reset filters, or FK-nav filters below get clobbered).
@@ -185,6 +193,16 @@ const PostgresDataExplorerPage: React.FC = () => {
 
   const from = total === 0 ? 0 : page * PAGE_SIZE + 1;
   const to = Math.min(total, (page + 1) * PAGE_SIZE);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const submitPage = () => {
+    const requestedPage = Number(pageInput);
+    if (/^\d+$/.test(pageInput) && Number.isSafeInteger(requestedPage) && requestedPage >= 1 && requestedPage <= totalPages) {
+      setPage(requestedPage - 1);
+      setPageInput(String(requestedPage));
+    } else {
+      setPageInput(String(page + 1));
+    }
+  };
   const colFor = useMemo(() => new Map(columns.map((c) => [c.name, c])), [columns]);
 
   return (
@@ -222,8 +240,17 @@ const PostgresDataExplorerPage: React.FC = () => {
                 <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--muted)', fontFamily: 'var(--font-mono)' }}>
                   {from}-{to} of {total.toLocaleString()}
                 </span>
-                <button className="qa-iconbtn" disabled={page === 0} onClick={() => setPage((p) => p - 1)} title="Previous page">&#x2039;</button>
-                <button className="qa-iconbtn" disabled={to >= total} onClick={() => setPage((p) => p + 1)} title="Next page">&#x203a;</button>
+                <button className="qa-iconbtn" disabled={loading || page === 0} onClick={() => setPage((p) => p - 1)} title="Previous page">&#x2039;</button>
+                <label style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  Page
+                  <input type="text" inputMode="numeric" aria-label="Current page" value={pageInput}
+                    onChange={(e) => setPageInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') submitPage(); }}
+                    onBlur={submitPage} disabled={loading || sort === undefined || totalPages <= 1}
+                    style={{ width: 48, textAlign: 'center', background: 'var(--soft)', border: '1px solid var(--border)', borderRadius: 4, fontSize: 12, color: 'var(--fg)', padding: '2px 4px', fontFamily: 'var(--font-body)' }} />
+                  of {totalPages.toLocaleString()}
+                </label>
+                <button className="qa-iconbtn" disabled={loading || to >= total} onClick={() => setPage((p) => p + 1)} title="Next page">&#x203a;</button>
               </div>
 
               {/* Filter builder */}
